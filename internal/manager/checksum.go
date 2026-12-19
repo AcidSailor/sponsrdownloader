@@ -172,9 +172,8 @@ func (fm *fileMeta) upToDate() (bool, error) {
 
 // record hashes fm.pathToFile and writes fm (stamped with that
 // checksum) as its metadata file. It reports whether a metadata file
-// was written: false with a nil error when the output file is absent —
-// an unavailable item is skipped by the download func and produces
-// nothing to record. A zero-byte file is a download that failed without
+// was written: false with a nil error when the output file is absent.
+// A zero-byte file is a download that failed without
 // erroring and is reported so the caller can fail fast rather than
 // caching garbage. The file is opened once for both the size check and
 // the hash.

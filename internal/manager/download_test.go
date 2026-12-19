@@ -14,9 +14,10 @@ import (
 )
 
 type fakeItem struct {
-	filename  string
-	fullTitle string
-	updatedAt time.Time
+	unavailable bool
+	filename    string
+	fullTitle   string
+	updatedAt   time.Time
 }
 
 func (f fakeItem) URL() string      { return "http://example" }
@@ -30,7 +31,7 @@ func (f fakeItem) FullTitle() string {
 	}
 	return f.filename
 }
-func (f fakeItem) IsAvailable() bool    { return true }
+func (f fakeItem) IsAvailable() bool    { return !f.unavailable }
 func (f fakeItem) UpdatedAt() time.Time { return f.updatedAt }
 
 func TestDownloadSkipsIntactCurrentFile(t *testing.T) {
@@ -102,8 +103,42 @@ func TestDownloadWrapsInnerErrorAndSkipsMeta(t *testing.T) {
 			filepath.Join(dir, "post.pdf")).metaPath())
 }
 
-// When inner produces no file (e.g. an unavailable item), no metadata is
-// written and download still succeeds.
+func TestDownloadSkipsUnavailableBeforeMetadata(t *testing.T) {
+	dir := t.TempDir()
+	m := &Manager{outputPath: dir}
+	item := fakeItem{filename: "post", unavailable: true}
+	path := filepath.Join(dir, "post.pdf")
+	require.NoError(t, os.WriteFile(path, []byte("old"), 0o644))
+
+	err := m.download(t.Context(), item, downloadReq{
+		ext: "pdf",
+		downloadFunc: func(context.Context, Downloadable, string) error {
+			t.Fatal("attempted to download unavailable post")
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	assert.NoFileExists(t, newFileMeta(time.Time{}, path).metaPath())
+}
+
+func TestDownloadUnavailableWrapsContextError(t *testing.T) {
+	m := &Manager{outputPath: t.TempDir()}
+	item := fakeItem{filename: "post", unavailable: true}
+	req := downloadReq{ext: "pdf"}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := m.download(canceled, item, req)
+	require.ErrorIs(t, err, ErrManager)
+	require.ErrorIs(t, err, context.Canceled)
+
+	expired, stop := context.WithTimeout(t.Context(), 0)
+	defer stop()
+	err = m.download(expired, item, req)
+	require.ErrorIs(t, err, ErrManager)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 func TestDownloadWritesNoMetaWhenNoFileProduced(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{outputPath: dir}
