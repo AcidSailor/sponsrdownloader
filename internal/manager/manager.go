@@ -197,6 +197,15 @@ func (m *Manager) download(
 		m.outputPath, item.Filename()+"."+req.ext,
 	)
 	logger := slog.With("filename", item.Filename())
+	if !item.IsAvailable() {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%w: %s %q: %w",
+				ErrManager, req.ext, item.Filename(), err)
+		}
+		logger.Info("skipped unavailable item")
+		return nil
+	}
+
 	fm := newFileMeta(item.UpdatedAt(), outputPath)
 	// Preserve the full, untruncated title so a length-capped on-disk
 	// filename can still be traced back to its post.
@@ -278,11 +287,6 @@ func (m *Manager) downloadPDF(
 	}
 
 	logger := slog.With("filename", item.Filename())
-	if !item.IsAvailable() {
-		logger.Warn("skipped unavailable item")
-		return nil
-	}
-
 	logger.Info("downloading PDF")
 
 	page, err := m.newPage(ctx, logger, item.URL())
@@ -337,11 +341,6 @@ func (m *Manager) downloadVideo(
 	}
 
 	logger := slog.With("filename", item.Filename())
-	if !item.IsAvailable() {
-		logger.Warn("skipped unavailable item")
-		return nil
-	}
-
 	logger.Info("downloading video")
 
 	page, err := m.browserContext.NewPage()
