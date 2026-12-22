@@ -1,7 +1,10 @@
 package configuration
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -19,7 +22,48 @@ type Globals struct {
 	OutputDir          string        `help:"Directory to write downloads into."       env:"OUTPUT_DIR"                           default:"."`
 }
 
+// This is an expiry hint only. The API authenticates the token, including
+// opaque tokens and JWTs without an exp claim.
+func checkExpiry(token string, now time.Time) error {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil
+	}
+	var claims struct {
+		Exp *int64 `json:"exp"`
+	}
+	if json.Unmarshal(payload, &claims) != nil || claims.Exp == nil {
+		return nil
+	}
+	expiry := time.Unix(*claims.Exp, 0).UTC()
+	if !now.Before(expiry) {
+		return fmt.Errorf(
+			"BEARER_TOKEN expired at %s; refresh it before downloading",
+			expiry.Format(time.RFC3339),
+		)
+	}
+	return nil
+}
+
+// CookieValue accepts either a bare value or a single name=value pair.
+func (g *Globals) CookieValue() string {
+	return strings.TrimPrefix(g.SessionCookieValue, g.SessionCookieName+"=")
+}
+
 func (g *Globals) Validate() error {
+	cookieValue := g.CookieValue()
+	if cookieValue == "" || strings.ContainsAny(cookieValue, ";\r\n") {
+		return fmt.Errorf(
+			"provide one nonempty session cookie, not a Cookie header",
+		)
+	}
+	if err := checkExpiry(g.BearerToken, time.Now()); err != nil {
+		return err
+	}
 	if g.ConcurrencyLimit <= 0 {
 		return fmt.Errorf(
 			"concurrency-limit must be > 0, got %d",
