@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mxschmitt/playwright-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -264,4 +265,33 @@ func TestDownloadReDownloadsOnCorruptMeta(t *testing.T) {
 		downloadFunc: inner,
 	}))
 	assert.Equal(t, 1, calls)
+}
+
+func TestCheckPostAccess(t *testing.T) {
+	pw, err := playwright.Run()
+	if err != nil {
+		t.Skipf("Playwright driver unavailable: %v", err)
+	}
+	defer func() { assert.NoError(t, pw.Stop()) }()
+	browser, err := pw.Chromium.Launch()
+	if err != nil {
+		t.Skipf("Chromium unavailable: %v", err)
+	}
+	defer func() { assert.NoError(t, browser.Close()) }()
+	page, err := browser.NewPage()
+	require.NoError(t, err)
+
+	const wall = `<div class="postPaywall_root__abc">Подпишитесь на уровень`
+	const login = `<a href="/auth/signin?redirect_url=/">Уже есть подписка?</a>`
+	check := func(content string) error {
+		require.NoError(t, page.SetContent(
+			`<article id="post">`+content+`</article>`+wall+login+`</div>`,
+		))
+		return checkPostAccess(page)
+	}
+	require.NoError(t, check("Подпишитесь на уровень"))
+	require.NoError(t, check("<video></video>"))
+	require.Error(t, check(" "))
+	require.ErrorContains(t, check(wall+"</div>"), "subscription access")
+	require.ErrorIs(t, check(wall+login+"</div>"), ErrSessionExpired)
 }

@@ -21,7 +21,18 @@ const (
 	kinescopeReferer = "https://" + kinescopeDomain + "/\r\n"
 	videoSelector    = "video"
 	jsVideoPlay      = "document.querySelector('" + videoSelector + "').play()"
-	jsScrollPage     = `async () => {
+	jsPostAccess     = `() => {
+		const post = document.querySelector("article#post");
+		if (!post) return "missing";
+		const wall = post.querySelector('[class*="postPaywall_root__"]');
+		if (wall?.checkVisibility()) {
+			const login = wall.querySelector('a[href^="/auth/signin"]');
+			return login?.checkVisibility() ? "signed-out" : "restricted";
+		}
+		const media = post.querySelector("img,video,iframe,audio");
+		return post.innerText.trim() || media ? "accessible" : "empty";
+	}`
+	jsScrollPage = `async () => {
 		await new Promise(resolve => {
 			let pos = 0;
 			const step = 300;
@@ -40,7 +51,12 @@ const (
 	m3u8Suffix      = ".m3u8"
 )
 
-var ErrManager = errors.New("manager")
+var (
+	ErrManager        = errors.New("manager")
+	ErrSessionExpired = errors.New(
+		"signed out of Sponsr: check SESSION_COOKIE_VALUE",
+	)
+)
 
 // Compile-time assertion that *sponsr.Post satisfies Downloadable.
 var _ Downloadable = (*sponsr.Post)(nil)
@@ -144,7 +160,7 @@ func newManager(
 
 	err = browserContext.AddCookies([]playwright.OptionalCookie{{
 		Name:   config.SessionCookieName,
-		Value:  config.SessionCookieValue,
+		Value:  config.CookieValue(),
 		Domain: new("." + sponsr.Domain),
 		Path:   new("/"),
 	}})
@@ -277,6 +293,26 @@ func (m *Manager) newPage(
 	return page, nil
 }
 
+// API availability and browser session access can differ.
+func checkPostAccess(page playwright.Page) error {
+	state, err := page.Evaluate(jsPostAccess)
+	if err != nil {
+		return fmt.Errorf("check post access: %w", err)
+	}
+	switch state {
+	case "accessible":
+		return nil
+	case "signed-out":
+		return ErrSessionExpired
+	case "restricted":
+		return errors.New(
+			"post behind Sponsr paywall: check subscription access",
+		)
+	default:
+		return fmt.Errorf("cannot print post: %v", state)
+	}
+}
+
 func (m *Manager) downloadPDF(
 	ctx context.Context,
 	item Downloadable,
@@ -311,6 +347,10 @@ func (m *Manager) downloadPDF(
 			"could not wait for network idle after scroll: %w",
 			err,
 		)
+	}
+
+	if err := checkPostAccess(page); err != nil {
+		return err
 	}
 
 	_, err = page.PDF(playwright.PagePdfOptions{Path: new(filePath)})

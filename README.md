@@ -69,7 +69,7 @@ temporary profile. On Docker Desktop (macOS/Windows) neither is needed.
 5. Click on any request in the list
 6. In the **Headers** section:
    - Find the `Authorization` header — strip the `Bearer ` prefix, the remaining value is your `BEARER_TOKEN`
-   - Find the `Cookie` header — look for `SESS=...`, strip the `SESS=` prefix, the remaining value is your `SESSION_COOKIE_VALUE`
+   - Find the `Cookie` header — look for `SESS=...`, set `SESSION_COOKIE_VALUE` to that single cookie with or without the `SESS=` prefix
 
 ## Configuration
 

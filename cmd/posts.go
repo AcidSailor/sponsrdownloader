@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -79,20 +80,46 @@ func (c *PostsCmd) Run(globals *configuration.Globals) error {
 	}
 	defer downloadManager.Close()
 
-	var eg errgroup.Group
-	eg.SetLimit(globals.ConcurrencyLimit)
-
-	for _, post := range posts {
-		eg.Go(func() error {
-			if err := downloadManager.DownloadPDF(ctx, &post); err != nil {
+	return downloadPosts(ctx, posts, globals.ConcurrencyLimit,
+		func(ctx context.Context, post *sponsr.Post) error {
+			if err := downloadManager.DownloadPDF(ctx, post); err != nil {
 				return err
 			}
 			if c.WithVideo && post.DurationVideo > 0 {
-				return downloadManager.DownloadVideo(ctx, &post)
+				return downloadManager.DownloadVideo(ctx, post)
 			}
 			return nil
 		})
-	}
+}
 
-	return eg.Wait()
+func downloadPosts(
+	parent context.Context,
+	posts []sponsr.Post,
+	limit int,
+	download func(context.Context, *sponsr.Post) error,
+) error {
+	eg, ctx := errgroup.WithContext(parent)
+	eg.SetLimit(limit)
+
+	// Only a signed-out browser should cancel unrelated downloads.
+	failures := make([]error, len(posts), len(posts)+2)
+	for i := range posts {
+		if ctx.Err() != nil {
+			break
+		}
+		eg.Go(func() error {
+			// Go may have blocked on the concurrency limit.
+			if ctx.Err() != nil {
+				return nil
+			}
+			err := download(ctx, &posts[i])
+			if errors.Is(err, manager.ErrSessionExpired) {
+				return err
+			}
+			failures[i] = err
+			return nil
+		})
+	}
+	err := eg.Wait()
+	return errors.Join(append(failures, err, parent.Err())...)
 }
